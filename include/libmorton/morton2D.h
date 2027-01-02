@@ -34,7 +34,11 @@ namespace libmorton {
 	template<typename morton, typename coord>
 	inline morton m2D_e_sLUT(const coord x, const coord y) {
 		morton answer = 0;
-		for (unsigned int i = sizeof(coord); i > 0; --i) {
+		// Each iteration shifts answer left by 16 bits, so bytes beyond ceil(sizeof(morton)*8 / 16)
+		// are shifted completely out of morton (at most 4 bytes for 64-bit, 2 bytes for 32-bit).
+		constexpr unsigned int max_bytes = (sizeof(morton) + 1) / 2;
+		constexpr unsigned int loops = (sizeof(coord) < max_bytes) ? sizeof(coord) : max_bytes;
+		for (unsigned int i = loops; i > 0; --i) {
 			unsigned int shift = (i - 1) * 8;
 			answer =
 				answer << 16 |
@@ -48,7 +52,9 @@ namespace libmorton {
 	template<typename morton, typename coord>
 	inline morton m2D_e_LUT(const coord x, const coord y) {
 		morton answer = 0;
-		for (unsigned int i = sizeof(coord); i > 0; --i) {
+		constexpr unsigned int max_bytes = (sizeof(morton) + 1) / 2;
+		constexpr unsigned int loops = (sizeof(coord) < max_bytes) ? sizeof(coord) : max_bytes;
+		for (unsigned int i = loops; i > 0; --i) {
 			unsigned int shift = (i - 1) * 8;
 			answer =
 				answer << 16 |
@@ -90,22 +96,103 @@ namespace libmorton {
 		return (answer_y << 1) | answer_x;
 	}
 
-	// Magicbits masks (2D encode)
-	static uint_fast32_t magicbit2D_masks32[6] = { 0xFFFFFFFF, 0x0000FFFF, 0x00FF00FF, 0x0F0F0F0F, 0x33333333, 0x55555555 };
-	static uint_fast64_t magicbit2D_masks64[6] = { 0x00000000FFFFFFFF, 0x0000FFFF0000FFFF, 0x00FF00FF00FF00FF, 0x0F0F0F0F0F0F0F0F, 0x3333333333333333, 0x5555555555555555 };
+	// Magicbits masks (2D encode/decode)
+	static constexpr uint_fast32_t magicbit2D_masks32[6] = { 0xFFFFFFFF, 0x0000FFFF, 0x00FF00FF, 0x0F0F0F0F, 0x33333333, 0x55555555 };
+	static constexpr uint_fast64_t magicbit2D_masks64[6] = { 0x00000000FFFFFFFF, 0x0000FFFF0000FFFF, 0x00FF00FF00FF00FF, 0x0F0F0F0F0F0F0F0F, 0x3333333333333333, 0x5555555555555555 };
+
+	namespace detail {
+		template<bool Is64>
+		struct Magic2D;
+
+		template<>
+		struct Magic2D<false> {
+			template<typename morton, typename coord>
+			static inline morton split(const coord a) {
+				uint32_t x = static_cast<uint32_t>(a) & 0x0000FFFFU;
+				x = (x | (x << 8)) & 0x00FF00FFU;
+				x = (x | (x << 4)) & 0x0F0F0F0FU;
+				x = (x | (x << 2)) & 0x33333333U;
+				x = (x | (x << 1)) & 0x55555555U;
+				return static_cast<morton>(x);
+			}
+
+			template<typename morton, typename coord>
+			static inline coord compact(const morton m) {
+				uint32_t x = static_cast<uint32_t>(m) & 0x55555555U;
+				x = (x ^ (x >> 1)) & 0x33333333U;
+				x = (x ^ (x >> 2)) & 0x0F0F0F0FU;
+				x = (x ^ (x >> 4)) & 0x00FF00FFU;
+				x = (x ^ (x >> 8)) & 0x0000FFFFU;
+				return static_cast<coord>(x);
+			}
+
+			template<typename morton, typename coord>
+			static inline void decode(const morton m, coord& ox, coord& oy) {
+				constexpr uint32_t m5 = 0x55555555U;
+				constexpr uint32_t m4 = 0x33333333U;
+				constexpr uint32_t m3 = 0x0F0F0F0FU;
+				constexpr uint32_t m2 = 0x00FF00FFU;
+				constexpr uint32_t m1 = 0x0000FFFFU;
+				uint32_t m32 = static_cast<uint32_t>(m);
+				uint32_t x = m32 & m5;
+				uint32_t y = (m32 >> 1) & m5;
+				x = (x ^ (x >> 1)) & m4; y = (y ^ (y >> 1)) & m4;
+				x = (x ^ (x >> 2)) & m3; y = (y ^ (y >> 2)) & m3;
+				x = (x ^ (x >> 4)) & m2; y = (y ^ (y >> 4)) & m2;
+				ox = static_cast<coord>((x ^ (x >> 8)) & m1);
+				oy = static_cast<coord>((y ^ (y >> 8)) & m1);
+			}
+		};
+
+		template<>
+		struct Magic2D<true> {
+			template<typename morton, typename coord>
+			static inline morton split(const coord a) {
+				uint64_t x = static_cast<uint64_t>(a) & 0x00000000FFFFFFFFULL;
+				x = (x | (x << 16)) & 0x0000FFFF0000FFFFULL;
+				x = (x | (x << 8)) & 0x00FF00FF00FF00FFULL;
+				x = (x | (x << 4)) & 0x0F0F0F0F0F0F0F0FULL;
+				x = (x | (x << 2)) & 0x3333333333333333ULL;
+				x = (x | (x << 1)) & 0x5555555555555555ULL;
+				return static_cast<morton>(x);
+			}
+
+			template<typename morton, typename coord>
+			static inline coord compact(const morton m) {
+				uint64_t x = static_cast<uint64_t>(m) & 0x5555555555555555ULL;
+				x = (x ^ (x >> 1)) & 0x3333333333333333ULL;
+				x = (x ^ (x >> 2)) & 0x0F0F0F0F0F0F0F0FULL;
+				x = (x ^ (x >> 4)) & 0x00FF00FF00FF00FFULL;
+				x = (x ^ (x >> 8)) & 0x0000FFFF0000FFFFULL;
+				x = (x ^ (x >> 16)) & 0x00000000FFFFFFFFULL;
+				return static_cast<coord>(x);
+			}
+
+			template<typename morton, typename coord>
+			static inline void decode(const morton m, coord& ox, coord& oy) {
+				constexpr uint64_t m5 = 0x5555555555555555ULL;
+				constexpr uint64_t m4 = 0x3333333333333333ULL;
+				constexpr uint64_t m3 = 0x0F0F0F0F0F0F0F0FULL;
+				constexpr uint64_t m2 = 0x00FF00FF00FF00FFULL;
+				constexpr uint64_t m1 = 0x0000FFFF0000FFFFULL;
+				constexpr uint64_t m0 = 0x00000000FFFFFFFFULL;
+				uint64_t m64 = static_cast<uint64_t>(m);
+				uint64_t x = m64 & m5;
+				uint64_t y = (m64 >> 1) & m5;
+				x = (x ^ (x >> 1)) & m4; y = (y ^ (y >> 1)) & m4;
+				x = (x ^ (x >> 2)) & m3; y = (y ^ (y >> 2)) & m3;
+				x = (x ^ (x >> 4)) & m2; y = (y ^ (y >> 4)) & m2;
+				x = (x ^ (x >> 8)) & m1; y = (y ^ (y >> 8)) & m1;
+				ox = static_cast<coord>((x ^ (x >> 16)) & m0);
+				oy = static_cast<coord>((y ^ (y >> 16)) & m0);
+			}
+		};
+	} // namespace detail
 
 	// HELPER METHOD for Magic bits encoding - split by 2
 	template<typename morton, typename coord>
 	inline morton morton2D_SplitBy2Bits(const coord a) {
-		const morton* masks = (sizeof(morton) <= 4) ? reinterpret_cast<const morton*>(magicbit2D_masks32) : reinterpret_cast<const morton*>(magicbit2D_masks64);
-		morton x = a;
-		if (sizeof(morton) > 4) { x = (x | (uint_fast64_t)x << 32) & masks[0]; }
-		x = (x | x << 16) & masks[1];
-		x = (x | x << 8) & masks[2];
-		x = (x | x << 4) & masks[3];
-		x = (x | x << 2) & masks[4];
-		x = (x | x << 1) & masks[5];
-		return x;
+		return detail::Magic2D<(sizeof(morton) > 4)>::template split<morton, coord>(a);
 	}
 
 	// ENCODE 2D Morton code : Magic bits
@@ -223,22 +310,14 @@ namespace libmorton {
 	// HELPER method for Magicbits decoding
 	template<typename morton, typename coord>
 	static inline coord morton2D_GetSecondBits(const morton m) {
-		morton* masks = (sizeof(morton) <= 4) ? reinterpret_cast<morton*>(magicbit2D_masks32) : reinterpret_cast<morton*>(magicbit2D_masks64);
-		morton x = m & masks[5];
-		x = (x ^ (x >> 1)) & masks[4];
-		x = (x ^ (x >> 2)) & masks[3];
-		x = (x ^ (x >> 4)) & masks[2];
-		x = (x ^ (x >> 8)) & masks[1];
-		if (sizeof(morton) > 4) x = (x ^ (x >> 16)) & masks[0];
-		return static_cast<coord>(x);
+		return detail::Magic2D<(sizeof(morton) > 4)>::template compact<morton, coord>(m);
 	}
 
 	// DECODE 2D Morton code : Magic bits
 	// This method splits the morton codes bits by using certain patterns (magic bits)
 	template<typename morton, typename coord>
 	inline void m2D_d_magicbits(const morton m, coord& x, coord& y) {
-		x = morton2D_GetSecondBits<morton, coord>(m);
-		y = morton2D_GetSecondBits<morton, coord>(m >> 1);
+		detail::Magic2D<(sizeof(morton) > 4)>::decode(m, x, y);
 	}
 
 	// DECODE 2D 32-bit morton code - alternative version by JarkkoPFC - https://gist.github.com/JarkkoPFC/0e4e599320b0cc7ea92df45fb416d79a

@@ -160,7 +160,91 @@ void registerFunctions() {
 	f2D_32_decode.push_back(decode_2D_32_wrapper("Magicbits", &m2D_d_magicbits<uint_fast32_t, uint_fast16_t>));
 	f2D_32_decode.push_back(decode_2D_32_wrapper("For", &m2D_d_for<uint_fast32_t, uint_fast16_t>));
 	f2D_32_decode.push_back(decode_2D_32_wrapper("For ET", &m2D_d_for_ET<uint_fast32_t, uint_fast16_t>));
+
+	// Also register default public morton.h dispatch stubs
+	f3D_64_encode.push_back(encode_3D_64_wrapper("Default morton.h", &morton3D_64_encode));
+	f3D_32_encode.push_back(encode_3D_32_wrapper("Default morton.h", &morton3D_32_encode));
+	f3D_64_decode.push_back(decode_3D_64_wrapper("Default morton.h", &morton3D_64_decode));
+	f3D_32_decode.push_back(decode_3D_32_wrapper("Default morton.h", &morton3D_32_decode));
+	f2D_64_encode.push_back(encode_2D_64_wrapper("Default morton.h", &morton2D_64_encode));
+	f2D_32_encode.push_back(encode_2D_32_wrapper("Default morton.h", &morton2D_32_encode));
+	f2D_64_decode.push_back(decode_2D_64_wrapper("Default morton.h", &morton2D_64_decode));
+	f2D_32_decode.push_back(decode_2D_32_wrapper("Default morton.h", &morton2D_32_decode));
 	
+}
+
+// Check fixed-width instantiations, multi-bit patterns, and public dispatch edge cases
+static bool checkFixedWidthAndEdgeCases() {
+	printf("++ Checking fixed-width instantiations and boundary bit patterns ... ");
+	bool ok = true;
+	const uint64_t patterns3D64[] = {
+		0ULL, 1ULL, 0x1FFFFFULL, 0x155555ULL, 0x0AAAAAULL, 0x00FF00ULL, 0x1F00FFULL, 0x100101ULL
+	};
+	for (uint64_t x : patterns3D64) {
+		for (uint64_t y : patterns3D64) {
+			uint64_t z = (x ^ (y >> 1)) & 0x1FFFFFULL;
+			uint64_t ref = control_encode(x, y, z);
+			ok &= (m3D_e_sLUT<uint64_t, uint32_t>(static_cast<uint32_t>(x), static_cast<uint32_t>(y), static_cast<uint32_t>(z)) == ref);
+			ok &= (m3D_e_LUT<uint64_t, uint32_t>(static_cast<uint32_t>(x), static_cast<uint32_t>(y), static_cast<uint32_t>(z)) == ref);
+			ok &= (m3D_e_magicbits<uint64_t, uint32_t>(static_cast<uint32_t>(x), static_cast<uint32_t>(y), static_cast<uint32_t>(z)) == ref);
+			ok &= (morton3D_64_encode(static_cast<uint_fast32_t>(x), static_cast<uint_fast32_t>(y), static_cast<uint_fast32_t>(z)) == ref);
+			uint32_t dx = 0, dy = 0, dz = 0;
+			m3D_d_magicbits<uint64_t, uint32_t>(ref, dx, dy, dz);
+			ok &= (dx == x && dy == y && dz == z);
+			uint_fast32_t fx = 0, fy = 0, fz = 0;
+			morton3D_64_decode(ref, fx, fy, fz);
+			ok &= (fx == x && fy == y && fz == z);
+		}
+	}
+	const uint32_t patterns3D32[] = { 0U, 1U, 0x3FFU, 0x2AAU, 0x155U, 0x303U, 0x0FFU, 0x101U };
+	for (uint32_t x : patterns3D32) {
+		for (uint32_t y : patterns3D32) {
+			uint32_t z = (x ^ y) & 0x3FFU;
+			uint32_t ref = static_cast<uint32_t>(control_encode(static_cast<uint64_t>(x), static_cast<uint64_t>(y), static_cast<uint64_t>(z)));
+			ok &= (m3D_e_sLUT<uint32_t, uint16_t>(static_cast<uint16_t>(x), static_cast<uint16_t>(y), static_cast<uint16_t>(z)) == ref);
+			ok &= (m3D_e_LUT<uint32_t, uint16_t>(static_cast<uint16_t>(x), static_cast<uint16_t>(y), static_cast<uint16_t>(z)) == ref);
+			ok &= (m3D_e_magicbits<uint32_t, uint16_t>(static_cast<uint16_t>(x), static_cast<uint16_t>(y), static_cast<uint16_t>(z)) == ref);
+			ok &= (morton3D_32_encode(static_cast<uint_fast16_t>(x), static_cast<uint_fast16_t>(y), static_cast<uint_fast16_t>(z)) == ref);
+			uint16_t dx = 0, dy = 0, dz = 0;
+			m3D_d_magicbits<uint32_t, uint16_t>(ref, dx, dy, dz);
+			ok &= (dx == x && dy == y && dz == z);
+			uint_fast16_t fx = 0, fy = 0, fz = 0;
+			morton3D_32_decode(ref, fx, fy, fz);
+			ok &= (fx == x && fy == y && fz == z);
+		}
+	}
+	const uint64_t patterns2D64[] = {
+		0ULL, 1ULL, 0xFFFFFFFFULL, 0x55555555ULL, 0xAAAAAAAAULL, 0xFF00FF00ULL, 0x00FF00FFULL, 0x80000001ULL
+	};
+	for (uint64_t x : patterns2D64) {
+		for (uint64_t y : patterns2D64) {
+			uint64_t ref = control_encode(x, y);
+			ok &= (m2D_e_sLUT<uint64_t, uint32_t>(static_cast<uint32_t>(x), static_cast<uint32_t>(y)) == ref);
+			ok &= (m2D_e_LUT<uint64_t, uint32_t>(static_cast<uint32_t>(x), static_cast<uint32_t>(y)) == ref);
+			ok &= (m2D_e_magicbits<uint64_t, uint32_t>(static_cast<uint32_t>(x), static_cast<uint32_t>(y)) == ref);
+			ok &= (morton2D_64_encode(static_cast<uint_fast32_t>(x), static_cast<uint_fast32_t>(y)) == ref);
+			uint32_t dx = 0, dy = 0;
+			m2D_d_magicbits<uint64_t, uint32_t>(ref, dx, dy);
+			ok &= (dx == x && dy == y);
+			uint_fast32_t fx = 0, fy = 0;
+			morton2D_64_decode(ref, fx, fy);
+			ok &= (fx == x && fy == y);
+		}
+	}
+	const uint16_t patterns2D32[] = { 0U, 1U, 0xFFFFU, 0x5555U, 0xAAAAU, 0xFF00U, 0x00FFU, 0x8001U };
+	for (uint16_t x : patterns2D32) {
+		for (uint16_t y : patterns2D32) {
+			uint32_t ref = static_cast<uint32_t>(control_encode(static_cast<uint64_t>(x), static_cast<uint64_t>(y)));
+			ok &= (m2D_e_sLUT<uint32_t, uint16_t>(x, y) == ref);
+			ok &= (m2D_e_LUT<uint32_t, uint16_t>(x, y) == ref);
+			ok &= (m2D_e_magicbits<uint32_t, uint16_t>(x, y) == ref);
+			uint16_t dx = 0, dy = 0;
+			m2D_d_magicbits<uint32_t, uint16_t>(ref, dx, dy);
+			ok &= (dx == x && dy == y);
+		}
+	}
+	ok ? printPassed() : printFailed();
+	return ok;
 }
 
 void printFunctionStats() {
@@ -198,6 +282,7 @@ int main(int argc, char *argv[]) {
 	correct = correct && check2D_EncodeCorrectness<uint_fast32_t, uint_fast16_t, 32>(f2D_32_encode);
 	correct = correct && check2D_DecodeCorrectness<uint_fast64_t, uint_fast32_t, 64>(f2D_64_decode);
 	correct = correct && check2D_DecodeCorrectness<uint_fast32_t, uint_fast16_t, 32>(f2D_32_decode);
+	correct = correct && checkFixedWidthAndEdgeCases();
 	if (!correct) {
 		cout << "++ ERROR: One of the correctness tests failed." << endl;
 		exit(1);
